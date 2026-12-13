@@ -1,0 +1,17 @@
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.log
+tfplan
+infracost-report.json
+sarif-results/
+.vscode/
+.DS_Store
+Thumbs.db

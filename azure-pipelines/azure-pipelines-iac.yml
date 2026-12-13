@@ -1,0 +1,94 @@
+trigger:
+  branches:
+    include:
+      - main
+
+schedules:
+  - cron: "0 3 * * *"
+    displayName: Nightly Terraform Drift Check
+    branches:
+      include:
+        - main
+    always: true
+
+parameters:
+  - name: environment
+    type: string
+    default: dev
+    values: [dev, uat, prod]
+
+variables:
+  workingDir: "environments/${{ parameters.environment }}"
+
+stages:
+  - stage: Validate
+    displayName: "1. IaC Validate & Lint"
+    jobs:
+      - job: ValidateIaC
+        pool:
+          vmImage: ubuntu-latest
+        steps:
+          - task: TerraformInstaller@1
+            inputs:
+              terraformVersion: "1.7.5"
+          - bash: ./scripts/validate-terraform.sh "$(workingDir)"
+            displayName: "Format & Validate Terraform"
+
+  - stage: SecurityScan
+    displayName: "2. DevSecOps Security Scan"
+    dependsOn: Validate
+    jobs:
+      - template: templates/security-scan.yml
+
+  - stage: CostEstimation
+    displayName: "3. FinOps Cost Estimation"
+    dependsOn: Validate
+    jobs:
+      - job: Infracost
+        pool:
+          vmImage: ubuntu-latest
+        steps:
+          - bash: |
+              infracost breakdown --path "$(workingDir)" --format table
+            displayName: "Infracost Monthly Estimate"
+
+  - stage: Apply
+    displayName: "4. Apply to ${{ parameters.environment }}"
+    dependsOn: [SecurityScan, CostEstimation]
+    condition: and(succeeded(), ne(variables['Build.Reason'], 'Schedule'))
+    jobs:
+      - deployment: TerraformApply
+        environment: "azure-${{ parameters.environment }}"
+        pool:
+          vmImage: ubuntu-latest
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+                - task: AzureCLI@2
+                  displayName: "Terraform Apply via Workload Identity"
+                  inputs:
+                    azureSubscription: "sc-azure-oidc-${{ parameters.environment }}"
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: |
+                      cd "$(workingDir)"
+                      terraform init -input=false
+                      terraform apply -auto-approve
+
+  - stage: DriftDetection
+    displayName: "5. Scheduled Drift Detection"
+    condition: eq(variables['Build.Reason'], 'Schedule')
+    jobs:
+      - job: DetectDrift
+        pool:
+          vmImage: ubuntu-latest
+        steps:
+          - task: AzureCLI@2
+            inputs:
+              azureSubscription: "sc-azure-oidc-${{ parameters.environment }}"
+              scriptType: pscore
+              scriptLocation: scriptPath
+              scriptPath: "scripts/check-drift.ps1"
+              arguments: "-EnvironmentPath $(workingDir)"

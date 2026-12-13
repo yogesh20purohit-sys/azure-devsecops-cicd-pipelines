@@ -1,0 +1,15 @@
+jobs:
+  - job: SecurityGates
+    displayName: "Checkov, tfsec & Secret Scanning"
+    pool:
+      vmImage: ubuntu-latest
+    steps:
+      - bash: |
+          pip install --quiet checkov
+          checkov -d . --framework terraform bicep --soft-fail=false
+        displayName: "Run Checkov IaC Policy Scan"
+
+      - bash: |
+          curl -sL https://raw.githubusercontent.com/aquasecurity/tfsec/master/scripts/install_linux.sh | bash
+          tfsec . --minimum-severity HIGH
+        displayName: "Run tfsec Static Analysis"
